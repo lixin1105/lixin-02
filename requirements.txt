@@ -1,0 +1,20 @@
+# 基础依赖
+RPi.GPIO>=0.7.1
+Adafruit_DHT>=1.4.0
+smbus2>=0.4.2
+bmp085>=0.1.1
+
+# AI识别
+torch>=2.0.0
+ultralytics>=8.0.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+
+# Web服务
+flask>=2.3.0
+flask-socketio>=5.3.0
+python-socketio>=5.8.0
+
+# 触摸屏界面
+PyQt5>=5.15.9
+PyQt5-tools>=5.15.9.3.0

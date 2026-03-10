@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>智慧农业监测系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts/dist/echarts.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #f5f5f5; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { text-align: center; color: #333; margin-bottom: 30px; }
+        .card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 30px; }
+        .data-card { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .data-card h2 { color: #4CAF50; margin-bottom: 15px; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        .data-item { font-size: 18px; margin: 10px 0; color: #555; }
+        .data-value { font-weight: bold; color: #2196F3; }
+        #motor-btn { 
+            background: #4CAF50; color: white; border: none; border-radius: 8px;
+            padding: 12px 24px; font-size: 18px; cursor: pointer;
+            transition: background 0.3s;
+        }
+        #motor-btn:hover { background: #45a049; }
+        #motor-status { color: #f44336; font-weight: bold; }
+        /* 新增报警样式 */
+        .alarm-card { border-left: 5px solid #f44336; }
+        .alarm-item { padding: 10px; margin: 5px 0; background: #ffebee; border-radius: 5px; }
+        .handle-btn { background: #2196F3; color: white; border: none; padding: 5px 10px; border-radius: 3px; cursor: pointer; }
+        /* 图表容器 */
+        #chart-container { height: 300px; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>智慧农业智能监测系统</h1>
+        
+        <div class="card-grid">
+            <!-- 环境数据卡片 -->
+            <div class="data-card">
+                <h2>环境数据</h2>
+                <p class="data-item">温度: <span id="temp" class="data-value">0</span>°C</p>
+                <p class="data-item">湿度: <span id="humid" class="data-value">0</span>%</p>
+                <p class="data-item">气压: <span id="press" class="data-value">0</span>hPa</p>
+                <!-- 新增历史趋势图表 -->
+                <div id="chart-container"></div>
+            </div>
+
+            <!-- 昆虫识别卡片 -->
+            <div class="data-card">
+                <h2>昆虫识别结果</h2>
+                <p id="insect-result" class="data-item">暂无数据</p>
+            </div>
+
+            <!-- 电机控制卡片 -->
+            <div class="data-card">
+                <h2>电机控制</h2>
+                <p class="data-item">当前状态: <span id="motor-status">关闭</span></p>
+                <button id="motor-btn">开启电机</button>
+            </div>
+
+            <!-- 新增报警记录卡片 -->
+            <div class="data-card alarm-card">
+                <h2>报警记录（未处理）</h2>
+                <div id="alarm-list">
+                    <p class="data-item">暂无报警</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 连接WebSocket
+        const socket = io();
+        const motorBtn = document.getElementById('motor-btn');
+        let motorOn = false;
+
+        // 初始化ECharts图表（新增）
+        const chart = echarts.init(document.getElementById('chart-container'));
+        chart.setOption({
+            title: { text: '近10条温度/湿度趋势' },
+            xAxis: { type: 'category', data: [] },
+            yAxis: { type: 'value' },
+            series: [
+                { name: '温度(℃)', type: 'line', data: [] },
+                { name: '湿度(%)', type: 'line', data: [] }
+            ]
+        });
+
+        // 加载历史数据（新增）
+        function loadHistoryData() {
+            fetch('/api/history_sensor?limit=10')
+                .then(res => res.json())
+                .then(data => {
+                    // 反转数据（按时间正序）
+                    const reversedData = data.reverse();
+                    const times = reversedData.map(item => item.collect_time.split(' ')[1]);
+                    const temps = reversedData.map(item => item.temperature);
+                    const humids = reversedData.map(item => item.humidity);
+                    
+                    chart.setOption({
+                        xAxis: { data: times },
+                        series: [
+                            { data: temps },
+                            { data: humids }
+                        ]
+                    });
+                });
+        }
+
+        // 加载报警记录（新增）
+        function loadAlarms() {
+            fetch('/api/alarms?unhandled=true')
+                .then(res => res.json())
+                .then(data => {
+                    const alarmList = document.getElementById('alarm-list');
+                    if (data.length === 0) {
+                        alarmList.innerHTML = '<p class="data-item">暂无报警</p>';
+                        return;
+                    }
+                    let html = '';
+                    data.forEach(alarm => {
+                        html += `
+                        <div class="alarm-item">
+                            <p>类型: ${alarm.alarm_type}</p>
+                            <p>数值: ${alarm.alarm_value}</p>
+                            <p>时间: ${alarm.alarm_time}</p>
+                            <button class="handle-btn" onclick="handleAlarm(${alarm.id})">标记已处理</button>
+                        </div>
+                        `;
+                    });
+                    alarmList.innerHTML = html;
+                });
+        }
+
+        // 标记报警已处理（新增）
+        function handleAlarm(alarmId) {
+            fetch(`/api/handle_alarm/${alarmId}`, { method: 'POST' })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.success) {
+                        loadAlarms(); // 重新加载报警列表
+                        alert('报警已标记为已处理！');
+                    } else {
+                        alert('操作失败，请重试！');
+                    }
+                });
+        }
+
+        // 页面加载时初始化数据（新增）
+        window.onload = function() {
+            loadHistoryData();
+            loadAlarms();
+        };
+
+        // 接收传感器数据
+        socket.on('sensor_update', (data) => {
+            document.getElementById('temp').textContent = data.temperature;
+            document.getElementById('humid').textContent = data.humidity;
+            document.getElementById('press').textContent = data.pressure;
+            loadHistoryData(); // 实时更新图表
+        });
+
+        // 接收昆虫识别数据
+        socket.on('insect_update', (data) => {
+            if (data.detections.length > 0) {
+                let html = `识别到: ${data.detections.map(d => `${d.class} (置信度: ${d.confidence.toFixed(2)})`).join(', ')}`;
+                document.getElementById('insect-result').innerHTML = html;
+            } else {
+                document.getElementById('insect-result').textContent = "未识别到昆虫";
+            }
+        });
+
+        // 接收电机状态更新
+        socket.on('motor_update', (data) => {
+            const statusText = data.status === 'on' ? '开启' : '关闭';
+            document.getElementById('motor-status').textContent = statusText;
+            motorOn = data.status === 'on';
+            motorBtn.textContent = motorOn ? '关闭电机' : '开启电机';
+            motorBtn.style.background = motorOn ? '#f44336' : '#4CAF50';
+        });
+
+        // 接收报警更新（新增）
+        socket.on('alarm_update', (data) => {
+            alert(`【报警】${data.type}: ${data.value}`);
+            loadAlarms(); // 刷新报警列表
+        });
+
+        // 电机控制按钮
+        motorBtn.addEventListener('click', () => {
+            socket.emit('motor_control', { action: motorOn ? 'off' : 'on' });
+        });
+    </script>
+</body>
+</html>
